@@ -17,7 +17,11 @@ While faithful to the spirit of adventure, geographic exploration, and economic 
 
 - **English-first Adaptation** — Fully localized and adapted port names, event cards, cargo contracts, and rules.
 - **Creative Freedom** — Streamlined mechanics, quality-of-life improvements, and modernized maritime scenarios inspired by the tabletop classic.
-- **Zero-install Playability** — Runs directly in modern mobile and desktop web browsers.
+- **Zero-install Playability** — Runs directly in modern mobile and desktop web browsers, published on **GitHub Pages**.
+
+## Roadmap
+
+Planned features and milestones are tracked in [GitHub Issues](https://github.com/mmotorny/mercury-tabletop/issues).
 
 ## Documentation
 
