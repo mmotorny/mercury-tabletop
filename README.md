@@ -19,6 +19,10 @@ While faithful to the spirit of adventure, geographic exploration, and economic 
 - **Creative Freedom** — Streamlined mechanics, quality-of-life improvements, and modernized maritime scenarios inspired by the tabletop classic.
 - **Zero-install Playability** — Runs directly in modern mobile and desktop web browsers.
 
+## Documentation
+
+- [Original Rules Reference](docs/original-rules-reference.md) — Complete rules, components, 30-port tariff tiers, vessel register classes, 20 surprise events, and advanced modules of the original 1990 tabletop game.
+
 ## License
 
 Released under the [BSD 3-Clause License](LICENSE).
