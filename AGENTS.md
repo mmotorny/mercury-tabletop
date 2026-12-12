@@ -8,6 +8,7 @@
 
 ## Git & Project Workflow
 
+- **Parallelize work:** Parallelize execution to the maximum extent possible—batch independent tool calls in a single turn and delegate independent workstreams to parallel subagents across non-overlapping files or workspaces.
 - **Autonomous commits and pushes:** Commit and push completed changes to the remote repository autonomously without waiting for explicit confirmation.
 - **Roadmap tracking:** Track the project roadmap, planned features, and tasks in **GitHub Issues** rather than local roadmap/TODO markdown files.
 - **No GitHub CI (except Pages deployment):** Do not create or use GitHub Actions workflows for general CI (tests, linting, typechecking, PR checks); run verification locally before committing. The **only** permitted GitHub Actions workflow is publishing the application to **GitHub Pages**.

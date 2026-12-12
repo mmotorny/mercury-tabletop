@@ -17,7 +17,17 @@ While faithful to the spirit of adventure, geographic exploration, and economic 
 
 - **English-first Adaptation** — Fully localized and adapted port names, event cards, cargo contracts, and rules.
 - **Creative Freedom** — Streamlined mechanics, quality-of-life improvements, and modernized maritime scenarios inspired by the tabletop classic.
-- **Zero-install Playability** — Runs directly in modern mobile and desktop web browsers, published on **GitHub Pages**.
+- **Zero-install Playability** — Runs directly in modern mobile and desktop web browsers, published on **GitHub Pages** at **[https://mmotorny.github.io/mercury-tabletop/](https://mmotorny.github.io/mercury-tabletop/)**.
+
+## Local Development
+
+```bash
+npm install
+npm run dev        # Start local Vite dev server
+npm test           # Run Vitest unit & component tests
+npm run typecheck  # Run TypeScript strict typecheck
+npm run build      # Build production bundle into dist/
+```
 
 ## Roadmap
 
