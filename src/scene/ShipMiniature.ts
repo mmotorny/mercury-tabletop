@@ -99,6 +99,58 @@ function createHullSliceGeometry(params: {
   return geometry;
 }
 
+let cachedEnamelRoughnessMap: THREE.DataTexture | null = null;
+
+/**
+ * Generates a tileable micro-brush / lacquered miniature enamel roughness texture
+ * (safe in both WebGL and headless jsdom without relying on 2D canvas context).
+ */
+function getMiniatureEnamelRoughnessMap(): THREE.DataTexture {
+  if (cachedEnamelRoughnessMap) {
+    return cachedEnamelRoughnessMap;
+  }
+
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  const tau = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = (y * size + x) * 4;
+
+      // Subtle directional brush grain + faint orange-peel lacquer undulation
+      const brush = 0.5 + 0.5 * Math.sin(tau * (10 * u + 2 * v) + 0.4 * Math.cos(tau * 3 * v));
+      const peel = 0.5 + 0.5 * Math.cos(tau * (4 * u - 5 * v));
+      let h = Math.imul(x * 374761393 + y * 668265263, 1274126177);
+      h = (h ^ (h >>> 13)) >>> 0;
+      const speck = (h & 0xffff) / 0xffff;
+
+      const signal = 0.52 * brush + 0.32 * peel + 0.16 * speck;
+      const byteVal = Math.min(255, Math.max(210, Math.round(212 + signal * 43)));
+
+      data[idx] = byteVal;
+      data[idx + 1] = byteVal;
+      data[idx + 2] = byteVal;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 6);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+
+  cachedEnamelRoughnessMap = tex;
+  return tex;
+}
+
 /**
  * Builds a sculpted 3D tabletop cargo ship miniature (~0.78 world units long, resting on y = 0,
  * bow aligned along local +Z).
@@ -110,40 +162,84 @@ export function createShipMiniatureMesh(
   group.name = 'MercuryShipMiniature';
   group.userData = { interactable: 'ship' };
 
-  const bootTopMat = new THREE.MeshStandardMaterial({
+  const enamelRoughnessMap = getMiniatureEnamelRoughnessMap();
+
+  // Hull & dark waterline boot-top: lacquered tabletop miniature enamel
+  const bootTopMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e2228,
-    roughness: 0.52,
-    metalness: 0.08,
-  });
-  const hullMat = new THREE.MeshStandardMaterial({
-    color: hullColorHex,
-    roughness: 0.36,
-    metalness: 0.08,
-  });
-  const deckMat = new THREE.MeshStandardMaterial({
-    color: 0x4b535c,
-    roughness: 0.65,
-    metalness: 0.06,
-  });
-  const hatchMat = new THREE.MeshStandardMaterial({
-    color: 0x8c4a32,
-    roughness: 0.48,
-    metalness: 0.1,
-  });
-  const creamBridgeMat = new THREE.MeshStandardMaterial({
-    color: 0xf3ead7,
-    roughness: 0.4,
+    roughnessMap: enamelRoughnessMap,
+    roughness: 0.26,
     metalness: 0.04,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.16,
+    ior: 1.5,
+    envMapIntensity: 1.15,
   });
-  const windowDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x17212b,
-    roughness: 0.22,
-    metalness: 0.25,
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: hullColorHex,
+    roughnessMap: enamelRoughnessMap,
+    roughness: 0.26,
+    metalness: 0.04,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.16,
+    ior: 1.5,
+    envMapIntensity: 1.15,
   });
-  const goldBandMat = new THREE.MeshStandardMaterial({
-    color: 0xe1b24a,
-    roughness: 0.3,
-    metalness: 0.65,
+
+  // Forecastle / weather deck: oiled teak/steel marine deck
+  const deckMat = new THREE.MeshPhysicalMaterial({
+    color: 0x4b535c,
+    roughness: 0.64,
+    metalness: 0.06,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.42,
+    envMapIntensity: 0.95,
+  });
+
+  // Cargo hold hatch covers: matte canvas tarpaulin contrasting with glossy lacquered hull
+  const hatchMat = new THREE.MeshPhysicalMaterial({
+    color: 0x8c4a32,
+    roughness: 0.86,
+    metalness: 0.0,
+    clearcoat: 0.0,
+    sheen: 0.38,
+    sheenRoughness: 0.82,
+    sheenColor: new THREE.Color(0xc99374),
+    envMapIntensity: 0.78,
+  });
+
+  // Cream aft bridge superstructure: satin painted resin
+  const creamBridgeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf3ead7,
+    roughness: 0.36,
+    metalness: 0.02,
+    clearcoat: 0.44,
+    clearcoatRoughness: 0.26,
+    ior: 1.49,
+    envMapIntensity: 1.05,
+  });
+
+  // Dark wheelhouse windows: glossy dark marine glass
+  const windowDarkMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0c1824,
+    roughness: 0.05,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    ior: 1.52,
+    reflectivity: 0.9,
+    envMapIntensity: 1.65,
+  });
+
+  // Mercury funnel band & kingpost/mast hardware: true PBR brushed naval brass
+  const goldBandMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdca94b,
+    roughnessMap: enamelRoughnessMap,
+    metalness: 0.94,
+    roughness: 0.23,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 1.4,
   });
 
   // 1. Dark waterline boot-top base (y: 0.000 -> 0.034, length ~0.75)
@@ -182,7 +278,7 @@ export function createShipMiniatureMesh(
   deckMesh.position.y = 0.113;
   group.add(deckMesh);
 
-  // 4. Raised bow forecastle deck (z: +0.20 .. +0.405)
+  // 4. Raised bow forecastle bulwark + inset marine forecastle deck (z: +0.20 .. +0.405)
   const forecastleGeo = createHullSliceGeometry({
     halfBeam: 0.092,
     sternZ: -0.09,
@@ -193,6 +289,17 @@ export function createShipMiniatureMesh(
   const forecastleMesh = new THREE.Mesh(forecastleGeo, hullMat);
   forecastleMesh.position.set(0, 0.112, 0.215);
   group.add(forecastleMesh);
+
+  const forecastleDeckGeo = createHullSliceGeometry({
+    halfBeam: 0.078,
+    sternZ: -0.082,
+    bowZ: 0.168,
+    height: 0.005,
+    bevel: 0.001,
+  });
+  const forecastleDeckMesh = new THREE.Mesh(forecastleDeckGeo, deckMat);
+  forecastleDeckMesh.position.set(0, 0.141, 0.215);
+  group.add(forecastleDeckMesh);
 
   // 5. Two raised cargo hatch covers on deck (representing the 2 Mercury Cargo Holds)
   const hatchPositionsZ = [0.005, 0.135];
@@ -212,10 +319,10 @@ export function createShipMiniatureMesh(
     group.add(coverMesh);
   }
 
-  // Slender cargo derrick kingpost between the two holds
+  // Slender brushed naval brass cargo derrick kingpost/mast between the two holds
   const mastMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.008, 0.011, 0.115, 8),
-    creamBridgeMat,
+    new THREE.CylinderGeometry(0.008, 0.011, 0.115, 10),
+    goldBandMat,
   );
   mastMesh.position.set(0, 0.175, 0.07);
   group.add(mastMesh);

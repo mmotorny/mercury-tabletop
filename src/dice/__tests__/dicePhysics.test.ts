@@ -111,14 +111,29 @@ describe('createPhysicalDieMesh', () => {
     expect(dieGroup.userData.interactable).toBe('die');
 
     let meshCount = 0;
+    const materials = new Set<THREE.Material>();
     dieGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         meshCount++;
         expect(obj.castShadow).toBe(true);
         expect(obj.receiveShadow).toBe(true);
+        expect(obj.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+        const physicalMat = obj.material as THREE.MeshPhysicalMaterial;
+        expect(physicalMat.clearcoat).toBeGreaterThan(0);
+        materials.add(physicalMat);
       }
     });
     expect(meshCount).toBeGreaterThanOrEqual(21 + 6 + 21); // core + edges + corners + 6 plates + 21 pips
+    expect(materials.size).toBe(3); // polished ivory body + satin ebony & crimson enamel pips
+
+    const ivoryMat = Array.from(materials).find(
+      (mat) => (mat as THREE.MeshPhysicalMaterial).clearcoat > 0.8,
+    ) as THREE.MeshPhysicalMaterial | undefined;
+    expect(ivoryMat).toBeDefined();
+    expect(ivoryMat!.clearcoat).toBeCloseTo(0.84, 2);
+    expect(ivoryMat!.reflectivity).toBeCloseTo(0.68, 2);
+    expect(ivoryMat!.roughnessMap).toBeInstanceOf(THREE.Texture);
+    expect(ivoryMat!.map).toBeInstanceOf(THREE.Texture);
 
     const bounds = new THREE.Box3().setFromObject(dieGroup);
     const size = new THREE.Vector3();

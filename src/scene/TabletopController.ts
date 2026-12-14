@@ -28,6 +28,11 @@ import {
 } from '../types/tabletop3d';
 import { DiegeticUI } from './DiegeticUI';
 import {
+  bakeTabletopPbrEnvironment,
+  computeContactAoParams,
+  createContactAoTexture,
+} from './pbrEnvironment';
+import {
   applyShipTransform,
   computeShipNodePose,
   createShipMiniatureMesh,
@@ -77,12 +82,20 @@ function canCreateWebGLContext(): boolean {
 interface WebGLSceneBundle {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
+  pbrEnvironmentTarget: THREE.WebGLRenderTarget;
   cameraController: TabletopCameraController;
   diegeticUI: DiegeticUI;
   boardMesh: THREE.Mesh;
-  boardMaterial: THREE.MeshStandardMaterial;
+  boardMaterial: THREE.MeshPhysicalMaterial;
   boardColorTexture: THREE.CanvasTexture;
-  boardBumpTexture: THREE.CanvasTexture;
+  boardNormalTexture: THREE.CanvasTexture;
+  boardRoughnessTexture: THREE.CanvasTexture;
+  boardAoTexture: THREE.CanvasTexture;
+  contactAoTexture: THREE.CanvasTexture;
+  dieContactAoMesh: THREE.Mesh;
+  dieContactAoMat: THREE.MeshBasicMaterial;
+  shipContactAoMesh: THREE.Mesh;
+  shipContactAoMat: THREE.MeshBasicMaterial;
   shipGroup: THREE.Group;
   dieWrapperGroup: THREE.Group;
   compassGroup: THREE.Group;
@@ -301,6 +314,7 @@ export class TabletopController {
       }
 
       this.syncDieMeshOnly();
+      this.syncShipContactAo();
       if (this.awaitingRollSettle) {
         this.webglBundle.diegeticUI.updateDieProjection(this.die, 'rolling');
       }
@@ -390,19 +404,27 @@ export class TabletopController {
     this.stampPressAnim = 1;
 
     if (this.webglBundle) {
-      const { colorCanvas } = generatePaperBoardTextures({
+      const { colorCanvas, roughnessCanvas } = generatePaperBoardTextures({
         useClassicNames: this.useClassicNames,
       });
+      const maxAniso = this.webglBundle.renderer.capabilities.getMaxAnisotropy();
+
       const nextColorTex = new THREE.CanvasTexture(colorCanvas);
       nextColorTex.colorSpace = THREE.SRGBColorSpace;
-      nextColorTex.anisotropy =
-        this.webglBundle.renderer.capabilities.getMaxAnisotropy();
+      nextColorTex.anisotropy = maxAniso;
 
-      const prevTex = this.webglBundle.boardColorTexture;
+      const nextRoughnessTex = new THREE.CanvasTexture(roughnessCanvas);
+      nextRoughnessTex.anisotropy = Math.min(8, maxAniso);
+
+      const prevColorTex = this.webglBundle.boardColorTexture;
+      const prevRoughnessTex = this.webglBundle.boardRoughnessTexture;
       this.webglBundle.boardColorTexture = nextColorTex;
+      this.webglBundle.boardRoughnessTexture = nextRoughnessTex;
       this.webglBundle.boardMaterial.map = nextColorTex;
+      this.webglBundle.boardMaterial.roughnessMap = nextRoughnessTex;
       this.webglBundle.boardMaterial.needsUpdate = true;
-      prevTex.dispose();
+      prevColorTex.dispose();
+      prevRoughnessTex.dispose();
 
       this.webglBundle.diegeticUI.setEraLabelMode(this.useClassicNames);
       if (this.selectedNodeId) {
@@ -443,8 +465,12 @@ export class TabletopController {
 
       bundle.cameraController.dispose();
       bundle.diegeticUI.dispose();
+      bundle.pbrEnvironmentTarget.dispose();
       bundle.boardColorTexture.dispose();
-      bundle.boardBumpTexture.dispose();
+      bundle.boardNormalTexture.dispose();
+      bundle.boardRoughnessTexture.dispose();
+      bundle.boardAoTexture.dispose();
+      bundle.contactAoTexture.dispose();
       bundle.boardMaterial.dispose();
       bundle.boardMesh.geometry.dispose();
 
@@ -547,6 +573,31 @@ export class TabletopController {
     const [qx, qy, qz, qw] = this.die.quaternion;
     this.webglBundle.dieWrapperGroup.position.set(px, py, pz);
     this.webglBundle.dieWrapperGroup.quaternion.set(qx, qy, qz, qw);
+
+    const dieBottomClearance = py - (BOARD_SURFACE_Y + DIE_SIZE * 0.5);
+    const ao = computeContactAoParams(dieBottomClearance, 1.8);
+    this.webglBundle.dieContactAoMesh.position.set(px, BOARD_SURFACE_Y + 0.004, pz);
+    this.webglBundle.dieContactAoMesh.scale.set(ao.scale, ao.scale, 1);
+    this.webglBundle.dieContactAoMat.opacity = ao.opacity;
+  }
+
+  private syncShipContactAo(): void {
+    if (!this.webglBundle) return;
+    const pos = this.webglBundle.shipGroup.position;
+    const clearance = pos.y - BOARD_SURFACE_Y;
+    const ao = computeContactAoParams(clearance, 0.45);
+    this.webglBundle.shipContactAoMesh.position.set(
+      pos.x,
+      BOARD_SURFACE_Y + 0.004,
+      pos.z,
+    );
+    this.webglBundle.shipContactAoMesh.rotation.set(
+      -Math.PI / 2,
+      0,
+      -this.webglBundle.shipGroup.rotation.y,
+    );
+    this.webglBundle.shipContactAoMesh.scale.set(ao.scale, ao.scale, 1);
+    this.webglBundle.shipContactAoMat.opacity = ao.opacity * 0.86;
   }
 
   private syncDieAndShipVisuals(): void {
@@ -558,6 +609,7 @@ export class TabletopController {
       this.shipYaw,
     );
     applyShipTransform(this.webglBundle.shipGroup, shipPose);
+    this.syncShipContactAo();
   }
 
   private emitStateChange(): void {
@@ -590,7 +642,7 @@ export class TabletopController {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.04;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -601,12 +653,17 @@ export class TabletopController {
     scene.background = new THREE.Color(0x160e0a);
     scene.fog = new THREE.FogExp2(0x160e0a, 0.011);
 
-    // Warm tabletop studio & study-lamp lighting rig
-    const hemiLight = new THREE.HemisphereLight(0xf6ebd7, 0x3b2316, 0.88);
+    // 0. Prefiltered Captain's Study PMREM Image-Based Lighting (IBL) for true PBR specular reflections
+    const pbrEnvironmentTarget = bakeTabletopPbrEnvironment(renderer);
+    scene.environment = pbrEnvironmentTarget.texture;
+    scene.environmentIntensity = 0.96;
+
+    // Warm tabletop study-lamp analytic lights balanced alongside PMREM IBL
+    const hemiLight = new THREE.HemisphereLight(0xf6ebd7, 0x3b2316, 0.48);
     hemiLight.position.set(0, 22, 0);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.85);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.75);
     keyLight.position.set(8.5, 21.5, 10.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
@@ -620,8 +677,8 @@ export class TabletopController {
     keyLight.shadow.normalBias = 0.018;
     scene.add(keyLight);
 
-    // Cool subtle maritime rim fill from back-left
-    const rimLight = new THREE.DirectionalLight(0xbfd9f2, 0.45);
+    // Cool subtle maritime rim fill from back-left window
+    const rimLight = new THREE.DirectionalLight(0xbfd9f2, 0.36);
     rimLight.position.set(-14, 11, -12);
     scene.add(rimLight);
 
@@ -633,26 +690,44 @@ export class TabletopController {
     } = createTabletopEnvironment();
     scene.add(tableEnvGroup);
 
-    // 2. Unfolded Printed Paper World Map Board with fold creases & paper grain
+    // 2. Unfolded Printed Paper World Map Board with full PBR normal/roughness/AO maps & paper fiber sheen
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const { colorCanvas, bumpCanvas } = generatePaperBoardTextures({
+    const {
+      colorCanvas,
+      normalCanvas,
+      roughnessCanvas,
+      aoCanvas,
+    } = generatePaperBoardTextures({
       useClassicNames: this.useClassicNames,
     });
     const boardColorTexture = new THREE.CanvasTexture(colorCanvas);
     boardColorTexture.colorSpace = THREE.SRGBColorSpace;
     boardColorTexture.anisotropy = maxAniso;
 
-    const boardBumpTexture = new THREE.CanvasTexture(bumpCanvas);
-    boardBumpTexture.anisotropy = Math.min(4, maxAniso);
+    const boardNormalTexture = new THREE.CanvasTexture(normalCanvas);
+    boardNormalTexture.anisotropy = Math.min(8, maxAniso);
+
+    const boardRoughnessTexture = new THREE.CanvasTexture(roughnessCanvas);
+    boardRoughnessTexture.anisotropy = Math.min(8, maxAniso);
+
+    const boardAoTexture = new THREE.CanvasTexture(aoCanvas);
+    boardAoTexture.anisotropy = Math.min(4, maxAniso);
 
     const boardGeometry = createPaperBoardGeometry();
     boardGeometry.computeBoundingBox();
-    const boardMaterial = new THREE.MeshStandardMaterial({
+    const boardMaterial = new THREE.MeshPhysicalMaterial({
       map: boardColorTexture,
-      bumpMap: boardBumpTexture,
-      bumpScale: 0.022,
-      roughness: 0.84,
-      metalness: 0.02,
+      normalMap: boardNormalTexture,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: boardRoughnessTexture,
+      roughness: 1.0,
+      metalness: 0.0,
+      aoMap: boardAoTexture,
+      aoMapIntensity: 0.82,
+      sheen: 0.36,
+      sheenRoughness: 0.84,
+      sheenColor: new THREE.Color(0xf7efe0),
+      envMapIntensity: 0.92,
     });
 
     const boardMesh = new THREE.Mesh(boardGeometry, boardMaterial);
@@ -708,6 +783,40 @@ export class TabletopController {
     dieWrapperGroup.add(dieTouchBox);
     scene.add(dieWrapperGroup);
 
+    // Dynamic height-attenuated Contact Ambient Occlusion decals beneath the 3D Die & Ship Miniature
+    const contactAoTexture = createContactAoTexture(128);
+    const dieContactAoMat = new THREE.MeshBasicMaterial({
+      map: contactAoTexture,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const dieContactAoMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(DIE_SIZE * 1.62, DIE_SIZE * 1.62),
+      dieContactAoMat,
+    );
+    dieContactAoMesh.rotation.x = -Math.PI / 2;
+    dieContactAoMesh.renderOrder = 1;
+    scene.add(dieContactAoMesh);
+
+    const shipContactAoMat = new THREE.MeshBasicMaterial({
+      map: contactAoTexture,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const shipContactAoMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.48, 0.98),
+      shipContactAoMat,
+    );
+    shipContactAoMesh.rotation.x = -Math.PI / 2;
+    shipContactAoMesh.renderOrder = 1;
+    scene.add(shipContactAoMesh);
+
     // 5. *Splinter Cell: Conviction* Diegetic World-Space UI
     const diegeticUI = new DiegeticUI(maxAniso);
     scene.add(diegeticUI.group);
@@ -734,12 +843,20 @@ export class TabletopController {
     this.webglBundle = {
       renderer,
       scene,
+      pbrEnvironmentTarget,
       cameraController,
       diegeticUI,
       boardMesh,
       boardMaterial,
       boardColorTexture,
-      boardBumpTexture,
+      boardNormalTexture,
+      boardRoughnessTexture,
+      boardAoTexture,
+      contactAoTexture,
+      dieContactAoMesh,
+      dieContactAoMat,
+      shipContactAoMesh,
+      shipContactAoMat,
       shipGroup,
       dieWrapperGroup,
       compassGroup,

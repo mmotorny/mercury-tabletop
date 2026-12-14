@@ -23,6 +23,9 @@ import {
 export interface PaperBoardTextureSet {
   colorCanvas: HTMLCanvasElement;
   bumpCanvas: HTMLCanvasElement;
+  normalCanvas: HTMLCanvasElement;
+  roughnessCanvas: HTMLCanvasElement;
+  aoCanvas: HTMLCanvasElement;
 }
 
 export interface GeneratePaperBoardTextureOptions {
@@ -151,12 +154,12 @@ function getNodeDisplayName(node: MaritimeNode, useClassicNames: boolean): strin
 }
 
 /**
- * Create a seamless procedural paper fiber tile so 4K boards get crisp cellulose grain
- * and bump texture without slow full-frame pixel loops.
+ * Create a seamless procedural paper fiber tile so 4K boards get crisp cellulose grain,
+ * bump relief, and micro-fiber roughness variation without slow full-frame pixel loops.
  */
 function createPaperFiberTile(
   tileSize: number,
-  mode: 'color' | 'bump',
+  mode: 'color' | 'bump' | 'roughness' | 'inkTooth',
   seed: number,
 ): HTMLCanvasElement | null {
   const tile = document.createElement('canvas');
@@ -169,6 +172,10 @@ function createPaperFiberTile(
 
   if (mode === 'bump') {
     ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, tileSize, tileSize);
+  } else if (mode === 'roughness') {
+    // Base unprinted matte cellulose paper stock (~218 -> roughness ≈ 0.855)
+    ctx.fillStyle = 'rgb(218, 218, 218)';
     ctx.fillRect(0, 0, tileSize, tileSize);
   } else {
     ctx.clearRect(0, 0, tileSize, tileSize);
@@ -185,9 +192,17 @@ function createPaperFiberTile(
       ctx.fillStyle = light
         ? `rgba(255, 250, 238, ${(0.05 + rng() * 0.08).toFixed(3)})`
         : `rgba(143, 118, 80, ${(0.035 + rng() * 0.065).toFixed(3)})`;
-    } else {
+    } else if (mode === 'bump') {
       const v = light ? Math.round(133 + rng() * 16) : Math.round(112 + rng() * 13);
       ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+    } else if (mode === 'roughness') {
+      // Subtle ±10 micro-fiber roughness variation around 218 (208..228)
+      const v = light ? Math.round(221 + rng() * 7) : Math.round(208 + rng() * 7);
+      ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+    } else {
+      ctx.fillStyle = light
+        ? `rgba(255, 255, 255, ${(0.02 + rng() * 0.025).toFixed(3)})`
+        : `rgba(0, 0, 0, ${(0.02 + rng() * 0.025).toFixed(3)})`;
     }
     ctx.fillRect(x, y, size, size);
   }
@@ -209,9 +224,16 @@ function createPaperFiberTile(
       ctx.strokeStyle = light
         ? `rgba(255, 251, 240, ${(0.06 + rng() * 0.09).toFixed(3)})`
         : `rgba(136, 111, 74, ${(0.035 + rng() * 0.06).toFixed(3)})`;
-    } else {
+    } else if (mode === 'bump') {
       const v = light ? Math.round(134 + rng() * 14) : Math.round(114 + rng() * 12);
       ctx.strokeStyle = `rgb(${v}, ${v}, ${v})`;
+    } else if (mode === 'roughness') {
+      const v = light ? Math.round(220 + rng() * 8) : Math.round(208 + rng() * 8);
+      ctx.strokeStyle = `rgb(${v}, ${v}, ${v})`;
+    } else {
+      ctx.strokeStyle = light
+        ? `rgba(255, 255, 255, ${(0.025 + rng() * 0.03).toFixed(3)})`
+        : `rgba(0, 0, 0, ${(0.025 + rng() * 0.03).toFixed(3)})`;
     }
 
     for (const ox of [-tileSize, 0, tileSize]) {
@@ -238,7 +260,8 @@ function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
 
 /**
  * Generates the high-resolution vintage 1990 offset-printed paper map texture (`colorCanvas`)
- * and matching paper-grain & fold-crease relief texture (`bumpCanvas`).
+ * together with physically based tabletop surface maps (`bumpCanvas`, `normalCanvas`,
+ * `roughnessCanvas`, and `aoCanvas`).
  *
  * Spatial Mapping Invariant:
  * For any 3D point `(worldX, _, worldZ)` produced by `mapPointToWorld(mapX, mapY)` on the
@@ -254,6 +277,11 @@ export function generatePaperBoardTextures(
     40,
     Math.round(width * (PAPER_WORLD_DEPTH / PAPER_WORLD_WIDTH)),
   );
+  const pbrWidth = Math.max(64, Math.min(2048, width));
+  const pbrHeight = Math.max(
+    40,
+    Math.round(pbrWidth * (PAPER_WORLD_DEPTH / PAPER_WORLD_WIDTH)),
+  );
   const useClassicNames = options?.useClassicNames ?? false;
 
   const colorCanvas = document.createElement('canvas');
@@ -261,13 +289,34 @@ export function generatePaperBoardTextures(
   colorCanvas.height = height;
 
   const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = width;
-  bumpCanvas.height = height;
+  bumpCanvas.width = pbrWidth;
+  bumpCanvas.height = pbrHeight;
+
+  const normalCanvas = document.createElement('canvas');
+  normalCanvas.width = pbrWidth;
+  normalCanvas.height = pbrHeight;
+
+  const roughnessCanvas = document.createElement('canvas');
+  roughnessCanvas.width = pbrWidth;
+  roughnessCanvas.height = pbrHeight;
+
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = pbrWidth;
+  aoCanvas.height = pbrHeight;
 
   const colorCtx = safelyGet2dContext(colorCanvas);
   const bumpCtx = safelyGet2dContext(bumpCanvas);
-  if (!colorCtx || !bumpCtx) {
-    return { colorCanvas, bumpCanvas };
+  const normalCtx = safelyGet2dContext(normalCanvas);
+  const roughnessCtx = safelyGet2dContext(roughnessCanvas);
+  const aoCtx = safelyGet2dContext(aoCanvas);
+  if (!colorCtx || !bumpCtx || !normalCtx || !roughnessCtx || !aoCtx) {
+    return {
+      colorCanvas,
+      bumpCanvas,
+      normalCanvas,
+      roughnessCanvas,
+      aoCanvas,
+    };
   }
 
   const s = width / 4096;
@@ -290,9 +339,6 @@ export function generatePaperBoardTextures(
   colorCtx.fillStyle = '#efe4cb';
   colorCtx.fillRect(0, 0, width, height);
 
-  bumpCtx.fillStyle = '#808080';
-  bumpCtx.fillRect(0, 0, width, height);
-
   const tileSize = Math.max(64, Math.min(256, Math.round(256 * Math.max(0.4, s))));
   const colorFiberTile = createPaperFiberTile(tileSize, 'color', 19900515);
   if (colorFiberTile) {
@@ -300,15 +346,6 @@ export function generatePaperBoardTextures(
     if (pattern) {
       colorCtx.fillStyle = pattern;
       colorCtx.fillRect(0, 0, width, height);
-    }
-  }
-
-  const bumpFiberTile = createPaperFiberTile(tileSize, 'bump', 19900516);
-  if (bumpFiberTile) {
-    const pattern = bumpCtx.createPattern(bumpFiberTile, 'repeat');
-    if (pattern) {
-      bumpCtx.fillStyle = pattern;
-      bumpCtx.fillRect(0, 0, width, height);
     }
   }
 
@@ -335,7 +372,7 @@ export function generatePaperBoardTextures(
   // ==========================================================================
   // 2. Top Printed Margin (worldZ in [-8.6, -6.5]): Masthead & 4 Ship Mats
   // ==========================================================================
-  drawTopMarginMastheadAndMats(colorCtx, bumpCtx, worldToCanvasX, worldToCanvasY, s);
+  drawTopMarginMastheadAndMats(colorCtx, worldToCanvasX, worldToCanvasY, s);
 
   // ==========================================================================
   // 3. Inner Nautical World Map (worldX in [-13.0, +13.0], worldZ in [-6.5, +6.5])
@@ -386,15 +423,14 @@ export function generatePaperBoardTextures(
   drawCompassRose(colorCtx, compassCanvas.cx, compassCanvas.cy, 88 * s, s);
 
   // Landmasses (39 polygons from WORLD_LAND_POLYGONS)
-  drawLandmasses(colorCtx, bumpCtx, mapToCanvas, s);
+  drawLandmasses(colorCtx, mapToCanvas, s);
 
   // Shipping Lanes (364 edges, including 4 Pacific Date Line wraparound corridors)
-  drawShippingLanes(colorCtx, bumpCtx, mapToCanvas, mapLeft, mapRight, s);
+  drawShippingLanes(colorCtx, mapToCanvas, mapLeft, mapRight, s);
 
   // Maritime Nodes & Non-Overlapping Printed Port Labels
   drawMaritimeNodesAndLabels(
     colorCtx,
-    bumpCtx,
     mapToCanvas,
     { x0: mapLeft + 10 * s, y0: mapTop + 10 * s, x1: mapRight - 10 * s, y1: mapBottom - 10 * s },
     useClassicNames,
@@ -406,7 +442,6 @@ export function generatePaperBoardTextures(
   // Double-line cartographic neatline frame with alternating black/cream degree scale bars
   drawCartographicNeatlineFrame(
     colorCtx,
-    bumpCtx,
     mapToCanvas,
     mapLeft,
     mapRight,
@@ -420,7 +455,6 @@ export function generatePaperBoardTextures(
   // ==========================================================================
   drawBottomPortCertificateMatrix(
     colorCtx,
-    bumpCtx,
     worldToCanvasX,
     worldToCanvasY,
     useClassicNames,
@@ -428,16 +462,27 @@ export function generatePaperBoardTextures(
   );
 
   // ==========================================================================
-  // 5. 4 × 2 Folded Poster Crease Pattern (Color Ink Wear + Strong Bump Relief)
+  // 5. 4 × 2 Folded Poster Crease Pattern (Color Ink Wear)
   // ==========================================================================
-  drawFoldCreases(colorCtx, bumpCtx, width, height, s);
+  drawColorFoldCreases(colorCtx, width, height, s);
 
-  return { colorCanvas, bumpCanvas };
+  // ==========================================================================
+  // 6. Spatially Varying PBR Surface Maps (Bump, Roughness, AO, Tangent Normal)
+  // ==========================================================================
+  drawPaperPbrSurfaceMaps(bumpCtx, roughnessCtx, aoCtx, pbrWidth, pbrHeight);
+  bakeTangentSpaceNormalCanvas(bumpCtx, normalCtx, pbrWidth, pbrHeight);
+
+  return {
+    colorCanvas,
+    bumpCanvas,
+    normalCanvas,
+    roughnessCanvas,
+    aoCanvas,
+  };
 }
 
 function drawTopMarginMastheadAndMats(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   worldToCanvasX: (wx: number) => number,
   worldToCanvasY: (wz: number) => number,
   s: number,
@@ -514,23 +559,55 @@ function drawTopMarginMastheadAndMats(
   );
   colorCtx.restore();
 
-  // Bump emboss for masthead frame
-  bumpCtx.strokeStyle = 'rgb(138, 138, 138)';
-  bumpCtx.lineWidth = 3 * s;
-  bumpCtx.strokeRect(mx0, y0, mw, boxH);
-
   // 4 Printed Ship Silhouette Mats (2 left, 2 right)
   for (const spec of SHIP_MAT_SPECS) {
     const sx0 = worldToCanvasX(spec.xMin);
     const sx1 = worldToCanvasX(spec.xMax);
     const sw = sx1 - sx0;
-    drawShipSilhouetteMat(colorCtx, bumpCtx, sx0, y0, sw, boxH, spec, s);
+    drawShipSilhouetteMat(colorCtx, sx0, y0, sw, boxH, spec, s);
   }
+}
+
+function traceShipHullSilhouettePath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const hullY = y + h * 0.77;
+  const sternX = x + w * 0.055;
+  const bowX = x + w * 0.955;
+
+  ctx.beginPath();
+  // Stern counter & poop deck
+  ctx.moveTo(sternX + w * 0.015, hullY);
+  ctx.lineTo(sternX, hullY - h * 0.16);
+  ctx.lineTo(sternX + w * 0.03, hullY - h * 0.25);
+  // Aft bridge superstructure & funnel
+  ctx.lineTo(sternX + w * 0.055, hullY - h * 0.25);
+  ctx.lineTo(sternX + w * 0.065, hullY - h * 0.43);
+  ctx.lineTo(sternX + w * 0.11, hullY - h * 0.43);
+  // Funnel stack
+  ctx.lineTo(sternX + w * 0.12, hullY - h * 0.53);
+  ctx.lineTo(sternX + w * 0.16, hullY - h * 0.53);
+  ctx.lineTo(sternX + w * 0.168, hullY - h * 0.41);
+  // Bridge front stepping down to main cargo deck well
+  ctx.lineTo(sternX + w * 0.215, hullY - h * 0.41);
+  ctx.lineTo(sternX + w * 0.225, hullY - h * 0.23);
+  // Long midships cargo well coaming
+  ctx.lineTo(x + w * 0.80, hullY - h * 0.23);
+  // Raised forecastle & raked clipper/bulbous bow
+  ctx.lineTo(x + w * 0.825, hullY - h * 0.30);
+  ctx.lineTo(bowX, hullY - h * 0.32);
+  ctx.lineTo(x + w * 0.905, hullY - h * 0.08);
+  ctx.lineTo(x + w * 0.915, hullY - h * 0.03);
+  ctx.lineTo(x + w * 0.88, hullY);
+  ctx.closePath();
 }
 
 function drawShipSilhouetteMat(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
@@ -565,33 +642,7 @@ function drawShipSilhouetteMat(
   // Side-profile 1990 cargo vessel silhouette (bow pointing right)
   const hullY = y + h * 0.77;
   const sternX = x + w * 0.055;
-  const bowX = x + w * 0.955;
-
-  colorCtx.beginPath();
-  // Stern counter & poop deck
-  colorCtx.moveTo(sternX + w * 0.015, hullY);
-  colorCtx.lineTo(sternX, hullY - h * 0.16);
-  colorCtx.lineTo(sternX + w * 0.03, hullY - h * 0.25);
-  // Aft bridge superstructure & funnel
-  colorCtx.lineTo(sternX + w * 0.055, hullY - h * 0.25);
-  colorCtx.lineTo(sternX + w * 0.065, hullY - h * 0.43);
-  colorCtx.lineTo(sternX + w * 0.11, hullY - h * 0.43);
-  // Funnel stack
-  colorCtx.lineTo(sternX + w * 0.12, hullY - h * 0.53);
-  colorCtx.lineTo(sternX + w * 0.16, hullY - h * 0.53);
-  colorCtx.lineTo(sternX + w * 0.168, hullY - h * 0.41);
-  // Bridge front stepping down to main cargo deck well
-  colorCtx.lineTo(sternX + w * 0.215, hullY - h * 0.41);
-  colorCtx.lineTo(sternX + w * 0.225, hullY - h * 0.23);
-  // Long midships cargo well coaming
-  colorCtx.lineTo(x + w * 0.80, hullY - h * 0.23);
-  // Raised forecastle & raked clipper/bulbous bow
-  colorCtx.lineTo(x + w * 0.825, hullY - h * 0.30);
-  colorCtx.lineTo(bowX, hullY - h * 0.32);
-  colorCtx.lineTo(x + w * 0.905, hullY - h * 0.08);
-  colorCtx.lineTo(x + w * 0.915, hullY - h * 0.03);
-  colorCtx.lineTo(x + w * 0.88, hullY);
-  colorCtx.closePath();
+  traceShipHullSilhouettePath(colorCtx, x, y, w, h);
 
   colorCtx.fillStyle = spec.hullFill;
   colorCtx.fill();
@@ -669,15 +720,6 @@ function drawShipSilhouetteMat(
   }
 
   colorCtx.restore();
-
-  // Subtle bump relief for printed ship mat border & slots
-  bumpCtx.strokeStyle = 'rgb(136, 136, 136)';
-  bumpCtx.lineWidth = 2 * s;
-  bumpCtx.strokeRect(x, y, w, h);
-  bumpCtx.lineWidth = 1.2 * s;
-  bumpCtx.strokeRect(classX, slotTop, classW, slotH);
-  bumpCtx.strokeRect(hold1X, slotTop, holdW, slotH);
-  bumpCtx.strokeRect(hold2X, slotTop, holdW, slotH);
 }
 
 function drawGraticulesAndOceanLabels(
@@ -968,7 +1010,6 @@ function tracePolygonPath(
 
 function drawLandmasses(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   mapToCanvas: (mx: number, my: number) => { cx: number; cy: number },
   s: number,
 ): void {
@@ -1006,14 +1047,6 @@ function drawLandmasses(
     colorCtx.strokeStyle = '#5d4d35';
     colorCtx.lineWidth = 2.3 * s;
     colorCtx.stroke();
-
-    // Subtle lithographic ink layer step on bumpCanvas
-    tracePolygonPath(bumpCtx, poly.points, mapToCanvas);
-    bumpCtx.fillStyle = 'rgb(131, 131, 131)';
-    bumpCtx.fill();
-    bumpCtx.strokeStyle = 'rgb(136, 136, 136)';
-    bumpCtx.lineWidth = 1.8 * s;
-    bumpCtx.stroke();
   }
 
   // Subtle vintage continental cartographic titles inside major landmasses
@@ -1054,7 +1087,6 @@ function drawArrowhead(
 
 function drawShippingLanes(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   mapToCanvas: (mx: number, my: number) => { cx: number; cy: number },
   mapLeft: number,
   mapRight: number,
@@ -1085,11 +1117,6 @@ function drawShippingLanes(
   colorCtx.lineWidth = 2.8 * s;
   colorCtx.beginPath();
 
-  bumpCtx.save();
-  bumpCtx.strokeStyle = 'rgb(134, 134, 134)';
-  bumpCtx.lineWidth = 2.2 * s;
-  bumpCtx.beginPath();
-
   for (const edge of SHIPPING_GRAPH.edges) {
     if (edge.wrapsPacific) continue;
     const fromNode = NODES_BY_ID.get(edge.from);
@@ -1099,12 +1126,8 @@ function drawShippingLanes(
     const b = mapToCanvas(toNode.x, toNode.y);
     colorCtx.moveTo(a.cx, a.cy);
     colorCtx.lineTo(b.cx, b.cy);
-    bumpCtx.moveTo(a.cx, a.cy);
-    bumpCtx.lineTo(b.cx, b.cy);
   }
   colorCtx.stroke();
-  bumpCtx.stroke();
-  bumpCtx.restore();
 
   // Pass 3: Pacific Date Line Wraparound Corridors (to left & right neatlines, NEVER across Eurasia!)
   for (const edge of SHIPPING_GRAPH.edges) {
@@ -1158,7 +1181,6 @@ function drawShippingLanes(
 
 function drawMaritimeNodesAndLabels(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   mapToCanvas: (mx: number, my: number) => { cx: number; cy: number },
   mapBounds: LabelBox,
   useClassicNames: boolean,
@@ -1201,11 +1223,6 @@ function drawMaritimeNodesAndLabels(
     colorCtx.strokeStyle = '#13324c';
     colorCtx.lineWidth = 2.2 * s;
     colorCtx.stroke();
-
-    bumpCtx.fillStyle = 'rgb(137, 137, 137)';
-    bumpCtx.beginPath();
-    bumpCtx.arc(cx, cy, r, 0, Math.PI * 2);
-    bumpCtx.fill();
   }
 
   // 2. Surprise Spaces: Bright vintage yellow circles (#f4c430) with dark rim & bold numeral 1..20
@@ -1233,11 +1250,6 @@ function drawMaritimeNodesAndLabels(
     colorCtx.textAlign = 'center';
     colorCtx.textBaseline = 'middle';
     colorCtx.fillText(String(node.surpriseNumber ?? ''), cx, cy + 0.8 * s);
-
-    bumpCtx.fillStyle = 'rgb(141, 141, 141)';
-    bumpCtx.beginPath();
-    bumpCtx.arc(cx, cy, r, 0, Math.PI * 2);
-    bumpCtx.fill();
   }
 
   // 3. Auxiliary Ports: Teal harbor ring (#2b8a88) + italic ink label (Brisbane, Santa Cruz)
@@ -1266,11 +1278,6 @@ function drawMaritimeNodesAndLabels(
     colorCtx.beginPath();
     colorCtx.arc(cx, cy, 4.4 * s, 0, Math.PI * 2);
     colorCtx.fill();
-
-    bumpCtx.fillStyle = 'rgb(140, 140, 140)';
-    bumpCtx.beginPath();
-    bumpCtx.arc(cx, cy, rOuter, 0, Math.PI * 2);
-    bumpCtx.fill();
   }
 
   // 4. Canals: Amber/gold diamond lock symbol (#e5a93b) with dark rim
@@ -1316,11 +1323,6 @@ function drawMaritimeNodesAndLabels(
     colorCtx.stroke();
 
     colorCtx.restore();
-
-    bumpCtx.fillStyle = 'rgb(143, 143, 143)';
-    bumpCtx.beginPath();
-    bumpCtx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
-    bumpCtx.fill();
   }
 
   // 5. Commercial Ports (30): Iconic Double Red Rings (#c92a22 outer ring, cream gap, #c92a22 inner ring/dot)
@@ -1358,12 +1360,6 @@ function drawMaritimeNodesAndLabels(
     colorCtx.beginPath();
     colorCtx.arc(cx, cy, 2.3 * s, 0, Math.PI * 2);
     colorCtx.fill();
-
-    bumpCtx.strokeStyle = 'rgb(145, 145, 145)';
-    bumpCtx.lineWidth = 4 * s;
-    bumpCtx.beginPath();
-    bumpCtx.arc(cx, cy, rOuter - 2 * s, 0, Math.PI * 2);
-    bumpCtx.stroke();
   }
 
   // 6. Non-Overlapping Dark-Ink Labels for Ports, Canals, and Auxiliary Ports
@@ -1505,7 +1501,6 @@ function drawMaritimeNodesAndLabels(
 
 function drawCartographicNeatlineFrame(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   mapToCanvas: (mx: number, my: number) => { cx: number; cy: number },
   mapLeft: number,
   mapRight: number,
@@ -1566,20 +1561,10 @@ function drawCartographicNeatlineFrame(
   );
 
   colorCtx.restore();
-
-  bumpCtx.strokeStyle = 'rgb(140, 140, 140)';
-  bumpCtx.lineWidth = 3 * s;
-  bumpCtx.strokeRect(
-    mapLeft - barThickness,
-    mapTop - barThickness,
-    mapW + barThickness * 2,
-    mapH + barThickness * 2,
-  );
 }
 
 function drawBottomPortCertificateMatrix(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   worldToCanvasX: (wx: number) => number,
   worldToCanvasY: (wz: number) => number,
   useClassicNames: boolean,
@@ -1687,19 +1672,13 @@ function drawBottomPortCertificateMatrix(
       stampY + stampH * 0.53,
       stampW - 8 * s,
     );
-
-    // Bump rule trace
-    bumpCtx.strokeStyle = 'rgb(135, 135, 135)';
-    bumpCtx.lineWidth = 1.6 * s;
-    bumpCtx.strokeRect(x, y, cellW, cellH);
   }
 
   colorCtx.restore();
 }
 
-function drawFoldCreases(
+function drawColorFoldCreases(
   colorCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
   width: number,
   height: number,
   s: number,
@@ -1710,9 +1689,7 @@ function drawFoldCreases(
     { frac: 0.75, ridge: false },
   ];
   const horizontalFoldY = height * 0.5;
-
   const bandHalf = Math.max(3, 22 * s);
-  const bumpHalf = Math.max(4, 30 * s);
 
   colorCtx.save();
 
@@ -1736,18 +1713,6 @@ function drawFoldCreases(
     colorCtx.moveTo(fx, 0);
     colorCtx.lineTo(fx, height);
     colorCtx.stroke();
-
-    // Strong bump relief gradient so tabletop lamp rakes across creases
-    const peak = fold.ridge ? 236 : 26;
-    const shoulder = fold.ridge ? 102 : 154;
-    const bGrad = bumpCtx.createLinearGradient(fx - bumpHalf, 0, fx + bumpHalf, 0);
-    bGrad.addColorStop(0, 'rgba(128, 128, 128, 0)');
-    bGrad.addColorStop(0.28, `rgba(${shoulder}, ${shoulder}, ${shoulder}, 0.55)`);
-    bGrad.addColorStop(0.5, `rgba(${peak}, ${peak}, ${peak}, 0.92)`);
-    bGrad.addColorStop(0.72, `rgba(${shoulder}, ${shoulder}, ${shoulder}, 0.55)`);
-    bGrad.addColorStop(1, 'rgba(128, 128, 128, 0)');
-    bumpCtx.fillStyle = bGrad;
-    bumpCtx.fillRect(fx - bumpHalf, 0, bumpHalf * 2, height);
   }
 
   // 1 Horizontal center fold crease (50% down the paper)
@@ -1772,20 +1737,6 @@ function drawFoldCreases(
     colorCtx.moveTo(0, horizontalFoldY);
     colorCtx.lineTo(width, horizontalFoldY);
     colorCtx.stroke();
-
-    const bGrad = bumpCtx.createLinearGradient(
-      0,
-      horizontalFoldY - bumpHalf,
-      0,
-      horizontalFoldY + bumpHalf,
-    );
-    bGrad.addColorStop(0, 'rgba(128, 128, 128, 0)');
-    bGrad.addColorStop(0.28, 'rgba(104, 104, 104, 0.55)');
-    bGrad.addColorStop(0.5, 'rgba(234, 234, 234, 0.90)');
-    bGrad.addColorStop(0.72, 'rgba(104, 104, 104, 0.55)');
-    bGrad.addColorStop(1, 'rgba(128, 128, 128, 0)');
-    bumpCtx.fillStyle = bGrad;
-    bumpCtx.fillRect(0, horizontalFoldY - bumpHalf, width, bumpHalf * 2);
   }
 
   // Authentic paper corner-pinch wear diamonds where vertical and horizontal creases intersect
@@ -1807,9 +1758,951 @@ function drawFoldCreases(
 }
 
 /**
+ * Renders spatially varying PBR height/bump (`bumpCtx`), surface roughness (`roughnessCtx`),
+ * and crease/neatline ambient occlusion (`aoCtx`) at matching proportional PBR resolution:
+ * - Matte unprinted cellulose paper stock: ~218 (`roughness ≈ 0.855` ± 10 micro-fiber grain)
+ * - Smooth lithographic ocean & landmass offset ink coats: ~156 (`roughness ≈ 0.61`)
+ * - Rich satin offset inks (masthead, ship mats, double-red-ring ports, canal diamonds,
+ *   #1–#20 surprise circles, neatline scale bars, certificate boxes): ~118 (`roughness ≈ 0.46`)
+ * - Worn chalky 4 × 2 accordion fold creases & intersection pinches: ~248 (`roughness ≈ 0.97`)
+ * - Soft ambient occlusion (`#bcb3a3` to `#d8d0c2` over `#ffffff`) along fold valleys,
+ *   intersection pinches, double-neatline map recess, and cut-sheet perimeter border.
+ */
+function drawPaperPbrSurfaceMaps(
+  bumpCtx: CanvasRenderingContext2D,
+  roughnessCtx: CanvasRenderingContext2D,
+  aoCtx: CanvasRenderingContext2D,
+  pbrWidth: number,
+  pbrHeight: number,
+): void {
+  const s = pbrWidth / 4096;
+
+  const worldToCanvasX = (worldX: number): number =>
+    ((worldX + PAPER_WORLD_WIDTH / 2) / PAPER_WORLD_WIDTH) * pbrWidth;
+  const worldToCanvasY = (worldZ: number): number =>
+    ((worldZ + PAPER_WORLD_DEPTH / 2) / PAPER_WORLD_DEPTH) * pbrHeight;
+  const mapToCanvas = (mapX: number, mapY: number): { cx: number; cy: number } => {
+    const wp = mapPointToWorld(mapX, mapY);
+    return {
+      cx: worldToCanvasX(wp.x),
+      cy: worldToCanvasY(wp.z),
+    };
+  };
+
+  // --------------------------------------------------------------------------
+  // 1. Base Paper Stock Micro-Fiber Grain & Sheet Perimeter Border AO
+  // --------------------------------------------------------------------------
+  bumpCtx.fillStyle = '#808080';
+  bumpCtx.fillRect(0, 0, pbrWidth, pbrHeight);
+
+  roughnessCtx.fillStyle = 'rgb(218, 218, 218)';
+  roughnessCtx.fillRect(0, 0, pbrWidth, pbrHeight);
+
+  aoCtx.fillStyle = '#ffffff';
+  aoCtx.fillRect(0, 0, pbrWidth, pbrHeight);
+
+  const pbrTileSize = Math.max(64, Math.min(256, Math.round(256 * Math.max(0.4, s))));
+  const bumpFiberTile = createPaperFiberTile(pbrTileSize, 'bump', 19900516);
+  if (bumpFiberTile) {
+    const pattern = bumpCtx.createPattern(bumpFiberTile, 'repeat');
+    if (pattern) {
+      bumpCtx.fillStyle = pattern;
+      bumpCtx.fillRect(0, 0, pbrWidth, pbrHeight);
+    }
+  }
+
+  const roughnessFiberTile = createPaperFiberTile(pbrTileSize, 'roughness', 19900517);
+  if (roughnessFiberTile) {
+    const pattern = roughnessCtx.createPattern(roughnessFiberTile, 'repeat');
+    if (pattern) {
+      roughnessCtx.fillStyle = pattern;
+      roughnessCtx.fillRect(0, 0, pbrWidth, pbrHeight);
+    }
+  }
+
+  const inkToothTile = createPaperFiberTile(pbrTileSize, 'inkTooth', 19900518);
+
+  // Subtle cut-sheet outer edge border AO & chalky cut rim
+  const edgeInset = Math.max(4, 24 * s);
+  {
+    const topAo = aoCtx.createLinearGradient(0, 0, 0, edgeInset);
+    topAo.addColorStop(0, '#d8d0c2');
+    topAo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = topAo;
+    aoCtx.fillRect(0, 0, pbrWidth, edgeInset);
+
+    const botAo = aoCtx.createLinearGradient(0, pbrHeight, 0, pbrHeight - edgeInset);
+    botAo.addColorStop(0, '#d8d0c2');
+    botAo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = botAo;
+    aoCtx.fillRect(0, pbrHeight - edgeInset, pbrWidth, edgeInset);
+
+    const leftAo = aoCtx.createLinearGradient(0, 0, edgeInset, 0);
+    leftAo.addColorStop(0, '#d8d0c2');
+    leftAo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = leftAo;
+    aoCtx.fillRect(0, 0, edgeInset, pbrHeight);
+
+    const rightAo = aoCtx.createLinearGradient(pbrWidth, 0, pbrWidth - edgeInset, 0);
+    rightAo.addColorStop(0, '#d8d0c2');
+    rightAo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = rightAo;
+    aoCtx.fillRect(pbrWidth - edgeInset, 0, edgeInset, pbrHeight);
+
+    aoCtx.strokeStyle = '#bcb3a3';
+    aoCtx.lineWidth = Math.max(1, 3 * s);
+    aoCtx.strokeRect(1.5 * s, 1.5 * s, pbrWidth - 3 * s, pbrHeight - 3 * s);
+
+    roughnessCtx.strokeStyle = 'rgb(236, 236, 236)';
+    roughnessCtx.lineWidth = Math.max(1, 5 * s);
+    roughnessCtx.strokeRect(2.5 * s, 2.5 * s, pbrWidth - 5 * s, pbrHeight - 5 * s);
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. Top Margin: Masthead Banner Ink & 4 Ship Silhouette Ink Mats (~118 satin)
+  // --------------------------------------------------------------------------
+  {
+    const y0 = worldToCanvasY(-8.36);
+    const y1 = worldToCanvasY(-6.78);
+    const boxH = y1 - y0;
+    const mx0 = worldToCanvasX(-4.95);
+    const mx1 = worldToCanvasX(4.95);
+    const mw = mx1 - mx0;
+
+    // Masthead frame, corner dots & printed banner ink bands (satin ~118)
+    roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.lineWidth = Math.max(1, 3.2 * s);
+    roughnessCtx.strokeRect(mx0, y0, mw, boxH);
+    roughnessCtx.lineWidth = Math.max(0.8, 1.6 * s);
+    roughnessCtx.strokeRect(mx0 + 7 * s, y0 + 7 * s, mw - 14 * s, boxH - 14 * s);
+
+    roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+    for (const cx of [mx0 + 14 * s, mx1 - 14 * s]) {
+      for (const cy of [y0 + 14 * s, y1 - 14 * s]) {
+        roughnessCtx.beginPath();
+        roughnessCtx.arc(cx, cy, Math.max(1, 3.2 * s), 0, Math.PI * 2);
+        roughnessCtx.fill();
+      }
+    }
+    // Overline, main title banner, and bottom legend ink strips
+    roughnessCtx.fillRect(
+      mx0 + mw * 0.14,
+      y0 + boxH * 0.18,
+      mw * 0.72,
+      Math.max(1.5, 13 * s),
+    );
+    roughnessCtx.fillRect(
+      mx0 + 24 * s,
+      y0 + boxH * 0.41,
+      mw - 48 * s,
+      Math.max(2, 26 * s),
+    );
+    roughnessCtx.fillRect(
+      mx0 + mw * 0.09,
+      y0 + boxH * 0.78,
+      mw * 0.82,
+      Math.max(1.5, 12 * s),
+    );
+
+    bumpCtx.strokeStyle = 'rgb(138, 138, 138)';
+    bumpCtx.lineWidth = Math.max(1, 3 * s);
+    bumpCtx.strokeRect(mx0, y0, mw, boxH);
+    bumpCtx.fillStyle = 'rgba(135, 135, 135, 0.55)';
+    bumpCtx.fillRect(mx0 + 24 * s, y0 + boxH * 0.41, mw - 48 * s, Math.max(2, 26 * s));
+
+    aoCtx.strokeStyle = 'rgba(216, 208, 194, 0.45)';
+    aoCtx.lineWidth = Math.max(1, 3 * s);
+    aoCtx.strokeRect(mx0, y0, mw, boxH);
+
+    // 4 Ship Silhouette Mats
+    for (const spec of SHIP_MAT_SPECS) {
+      const sx0 = worldToCanvasX(spec.xMin);
+      const sx1 = worldToCanvasX(spec.xMax);
+      const sw = sx1 - sx0;
+
+      // Soft lithographic mat wash + satin double rule & hull silhouette
+      roughnessCtx.fillStyle = 'rgb(184, 184, 184)';
+      roughnessCtx.fillRect(sx0, y0, sw, boxH);
+
+      roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+      roughnessCtx.lineWidth = Math.max(1, 2.4 * s);
+      roughnessCtx.strokeRect(sx0, y0, sw, boxH);
+      roughnessCtx.lineWidth = Math.max(0.8, 1.0 * s);
+      roughnessCtx.strokeRect(sx0 + 5 * s, y0 + 5 * s, sw - 10 * s, boxH - 10 * s);
+
+      // Header ink band
+      roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+      roughnessCtx.fillRect(sx0 + 13 * s, y0 + 10 * s, sw * 0.44, Math.max(1.2, 11 * s));
+      roughnessCtx.fillRect(
+        sx0 + sw - 13 * s - sw * 0.25,
+        y0 + 10 * s,
+        sw * 0.25,
+        Math.max(1.2, 10 * s),
+      );
+
+      // Cargo ship hull silhouette in satin offset ink
+      traceShipHullSilhouettePath(roughnessCtx, sx0, y0, sw, boxH);
+      roughnessCtx.fillStyle = 'rgb(124, 124, 124)';
+      roughnessCtx.fill();
+      roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+      roughnessCtx.lineWidth = Math.max(1, 2.1 * s);
+      roughnessCtx.stroke();
+
+      traceShipHullSilhouettePath(bumpCtx, sx0, y0, sw, boxH);
+      bumpCtx.strokeStyle = 'rgb(136, 136, 136)';
+      bumpCtx.lineWidth = Math.max(1, 1.8 * s);
+      bumpCtx.stroke();
+
+      // CLASS, HOLD I & HOLD II printed slot frames
+      const slotTop = y0 + boxH * 0.25;
+      const slotH = boxH * 0.63;
+      const classX = sx0 + sw * 0.06;
+      const classW = sw * 0.205;
+      const hold1X = sx0 + sw * 0.295;
+      const holdW = sw * 0.275;
+      const hold2X = sx0 + sw * 0.595;
+
+      for (const [rx, rw] of [
+        [classX, classW],
+        [hold1X, holdW],
+        [hold2X, holdW],
+      ] as const) {
+        roughnessCtx.fillStyle = 'rgb(212, 212, 212)';
+        roughnessCtx.fillRect(rx, slotTop, rw, slotH);
+        roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+        roughnessCtx.lineWidth = Math.max(0.9, 1.8 * s);
+        roughnessCtx.strokeRect(rx, slotTop, rw, slotH);
+
+        roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+        roughnessCtx.fillRect(
+          rx + rw * 0.2,
+          slotTop + slotH * 0.36,
+          rw * 0.6,
+          Math.max(1.2, 11 * s),
+        );
+
+        bumpCtx.strokeStyle = 'rgb(136, 136, 136)';
+        bumpCtx.lineWidth = Math.max(0.8, 1.2 * s);
+        bumpCtx.strokeRect(rx, slotTop, rw, slotH);
+
+        aoCtx.strokeStyle = 'rgba(216, 208, 194, 0.38)';
+        aoCtx.lineWidth = Math.max(0.8, 2 * s);
+        aoCtx.strokeRect(rx, slotTop, rw, slotH);
+      }
+
+      bumpCtx.strokeStyle = 'rgb(136, 136, 136)';
+      bumpCtx.lineWidth = Math.max(1, 2 * s);
+      bumpCtx.strokeRect(sx0, y0, sw, boxH);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. Inner Nautical World Map: Ocean (~158), Landmasses (~154), Satin Nodes (~118)
+  // --------------------------------------------------------------------------
+  const mapLeft = worldToCanvasX(-MAP_WORLD_WIDTH / 2);
+  const mapRight = worldToCanvasX(MAP_WORLD_WIDTH / 2);
+  const mapTop = worldToCanvasY(-MAP_WORLD_DEPTH / 2);
+  const mapBottom = worldToCanvasY(MAP_WORLD_DEPTH / 2);
+  const mapW = mapRight - mapLeft;
+  const mapH = mapBottom - mapTop;
+
+  roughnessCtx.save();
+  roughnessCtx.beginPath();
+  roughnessCtx.rect(mapLeft, mapTop, mapW, mapH);
+  roughnessCtx.clip();
+
+  bumpCtx.save();
+  bumpCtx.beginPath();
+  bumpCtx.rect(mapLeft, mapTop, mapW, mapH);
+  bumpCtx.clip();
+
+  // Smooth lithographic ocean ink layer (~158 -> roughness ≈ 0.62)
+  roughnessCtx.fillStyle = 'rgb(158, 158, 158)';
+  roughnessCtx.fillRect(mapLeft, mapTop, mapW, mapH);
+
+  // Landmasses (~154 lithographic ochre ink fill + ~122 sepia coastline ink stroke)
+  roughnessCtx.lineJoin = 'round';
+  roughnessCtx.lineCap = 'round';
+  bumpCtx.lineJoin = 'round';
+  bumpCtx.lineCap = 'round';
+
+  for (const poly of WORLD_LAND_POLYGONS) {
+    tracePolygonPath(roughnessCtx, poly.points, mapToCanvas);
+    roughnessCtx.fillStyle = 'rgb(154, 154, 154)';
+    roughnessCtx.fill();
+    roughnessCtx.strokeStyle = 'rgb(122, 122, 122)';
+    roughnessCtx.lineWidth = Math.max(0.9, 2.3 * s);
+    roughnessCtx.stroke();
+
+    // Semi-transparent bump ink step preserves cellulose fiber micro-grain inside continents
+    tracePolygonPath(bumpCtx, poly.points, mapToCanvas);
+    bumpCtx.fillStyle = 'rgba(134, 134, 134, 0.36)';
+    bumpCtx.fill();
+    bumpCtx.strokeStyle = 'rgb(137, 137, 137)';
+    bumpCtx.lineWidth = Math.max(0.9, 1.8 * s);
+    bumpCtx.stroke();
+  }
+
+  // Subtle zero-mean paper tooth showing through thin offset ocean & landmass ink
+  if (inkToothTile) {
+    const pattern = roughnessCtx.createPattern(inkToothTile, 'repeat');
+    if (pattern) {
+      roughnessCtx.fillStyle = pattern;
+      roughnessCtx.fillRect(mapLeft, mapTop, mapW, mapH);
+    }
+  }
+
+  // Compass rose ink sheen
+  {
+    const compassPos = projectGeoToMap(-163.0, -46.5);
+    const compassPt = mapToCanvas(compassPos[0], compassPos[1]);
+    roughnessCtx.strokeStyle = 'rgb(124, 124, 124)';
+    roughnessCtx.lineWidth = Math.max(0.8, 1.6 * s);
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(compassPt.cx, compassPt.cy, 68 * s, 0, Math.PI * 2);
+    roughnessCtx.stroke();
+  }
+
+  // Prussian-blue offset ink shipping lanes
+  roughnessCtx.strokeStyle = 'rgb(122, 122, 122)';
+  roughnessCtx.lineWidth = Math.max(0.9, 2.8 * s);
+  roughnessCtx.beginPath();
+
+  bumpCtx.strokeStyle = 'rgb(134, 134, 134)';
+  bumpCtx.lineWidth = Math.max(0.8, 2.2 * s);
+  bumpCtx.beginPath();
+
+  for (const edge of SHIPPING_GRAPH.edges) {
+    if (edge.wrapsPacific) continue;
+    const fromNode = NODES_BY_ID.get(edge.from);
+    const toNode = NODES_BY_ID.get(edge.to);
+    if (!fromNode || !toNode) continue;
+    const a = mapToCanvas(fromNode.x, fromNode.y);
+    const b = mapToCanvas(toNode.x, toNode.y);
+    roughnessCtx.moveTo(a.cx, a.cy);
+    roughnessCtx.lineTo(b.cx, b.cy);
+    bumpCtx.moveTo(a.cx, a.cy);
+    bumpCtx.lineTo(b.cx, b.cy);
+  }
+  roughnessCtx.stroke();
+  bumpCtx.stroke();
+
+  // Waypoints
+  for (const node of SHIPPING_GRAPH.nodes) {
+    if (node.kind !== 'waypoint') continue;
+    const { cx, cy } = mapToCanvas(node.x, node.y);
+    const r = 9.2 * s;
+
+    roughnessCtx.fillStyle = 'rgb(216, 216, 216)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, r + 1.8 * s, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    roughnessCtx.fillStyle = 'rgb(124, 124, 124)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    bumpCtx.fillStyle = 'rgb(137, 137, 137)';
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    bumpCtx.fill();
+  }
+
+  // Yellow #1–#20 Surprise circles (rich satin offset ink ~118)
+  for (const node of SHIPPING_GRAPH.nodes) {
+    if (node.kind !== 'surprise') continue;
+    const { cx, cy } = mapToCanvas(node.x, node.y);
+    const r = 15.8 * s;
+
+    roughnessCtx.fillStyle = 'rgb(216, 216, 216)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, r + 2.2 * s, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    bumpCtx.fillStyle = 'rgb(141, 141, 141)';
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    bumpCtx.fill();
+  }
+
+  // Auxiliary ports
+  for (const node of AUXILIARY_PORTS) {
+    const { cx, cy } = mapToCanvas(node.x, node.y);
+    const rOuter = 13.5 * s;
+
+    roughnessCtx.fillStyle = 'rgb(216, 216, 216)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, rOuter + 2 * s, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.lineWidth = Math.max(1, 3.8 * s);
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, rOuter - 1.9 * s, 0, Math.PI * 2);
+    roughnessCtx.stroke();
+
+    roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, 4.4 * s, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    bumpCtx.fillStyle = 'rgb(140, 140, 140)';
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+    bumpCtx.fill();
+  }
+
+  // Amber Canal Diamonds (Panama & Suez — rich satin offset ink ~118)
+  for (const node of CANALS) {
+    const { cx, cy } = mapToCanvas(node.x, node.y);
+    const r = 17.5 * s;
+    const rk = r + 3 * s;
+
+    roughnessCtx.fillStyle = 'rgb(216, 216, 216)';
+    roughnessCtx.beginPath();
+    roughnessCtx.moveTo(cx, cy - rk);
+    roughnessCtx.lineTo(cx + rk, cy);
+    roughnessCtx.lineTo(cx, cy + rk);
+    roughnessCtx.lineTo(cx - rk, cy);
+    roughnessCtx.closePath();
+    roughnessCtx.fill();
+
+    roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.beginPath();
+    roughnessCtx.moveTo(cx, cy - r);
+    roughnessCtx.lineTo(cx + r, cy);
+    roughnessCtx.lineTo(cx, cy + r);
+    roughnessCtx.lineTo(cx - r, cy);
+    roughnessCtx.closePath();
+    roughnessCtx.fill();
+
+    bumpCtx.fillStyle = 'rgb(143, 143, 143)';
+    bumpCtx.beginPath();
+    bumpCtx.moveTo(cx, cy - r);
+    bumpCtx.lineTo(cx + r, cy);
+    bumpCtx.lineTo(cx, cy + r);
+    bumpCtx.lineTo(cx - r, cy);
+    bumpCtx.closePath();
+    bumpCtx.fill();
+  }
+
+  // 30 Commercial Ports: Iconic Double-Red-Ring Satin Offset Ink (~118)
+  for (const node of COMMERCIAL_PORTS) {
+    const { cx, cy } = mapToCanvas(node.x, node.y);
+    const rOuter = 17.5 * s;
+    const rInner = 7.6 * s;
+
+    roughnessCtx.fillStyle = 'rgb(216, 216, 216)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, rOuter + 2.4 * s, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.lineWidth = Math.max(1, 4.2 * s);
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, rOuter - 2.1 * s, 0, Math.PI * 2);
+    roughnessCtx.stroke();
+
+    roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, rInner, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    roughnessCtx.fillStyle = 'rgb(216, 216, 216)';
+    roughnessCtx.beginPath();
+    roughnessCtx.arc(cx, cy, 2.3 * s, 0, Math.PI * 2);
+    roughnessCtx.fill();
+
+    bumpCtx.strokeStyle = 'rgb(145, 145, 145)';
+    bumpCtx.lineWidth = Math.max(1, 4 * s);
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, rOuter - 2 * s, 0, Math.PI * 2);
+    bumpCtx.stroke();
+
+    bumpCtx.fillStyle = 'rgb(143, 143, 143)';
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, rInner, 0, Math.PI * 2);
+    bumpCtx.fill();
+  }
+
+  roughnessCtx.restore();
+  bumpCtx.restore();
+
+  // --------------------------------------------------------------------------
+  // 4. Double-Neatline Frame (Satin Degree Bars + Double-Neatline Map Recess AO)
+  // --------------------------------------------------------------------------
+  {
+    const barThickness = 11.5 * s;
+
+    for (let i = 0; i < 36; i++) {
+      const lon0 = -180 + i * 10;
+      const lon1 = lon0 + 10;
+      const x0 = i === 0 ? mapLeft : mapToCanvas(projectGeoToMap(lon0, 0)[0], 0).cx;
+      const x1 = i === 35 ? mapRight : mapToCanvas(projectGeoToMap(lon1, 0)[0], 0).cx;
+      roughnessCtx.fillStyle = i % 2 === 0 ? 'rgb(118, 118, 118)' : 'rgb(214, 214, 214)';
+      roughnessCtx.fillRect(x0, mapTop - barThickness, x1 - x0, barThickness);
+      roughnessCtx.fillRect(x0, mapBottom, x1 - x0, barThickness);
+    }
+
+    const latStops = [78, 70, 60, 50, 40, 30, 20, 10, 0, -10, -20, -30, -40, -50, -62];
+    for (let i = 0; i < latStops.length - 1; i++) {
+      const y0 =
+        i === 0 ? mapTop : mapToCanvas(0, projectGeoToMap(0, latStops[i])[1]).cy;
+      const y1 =
+        i === latStops.length - 2
+          ? mapBottom
+          : mapToCanvas(0, projectGeoToMap(0, latStops[i + 1])[1]).cy;
+      roughnessCtx.fillStyle = i % 2 === 0 ? 'rgb(118, 118, 118)' : 'rgb(214, 214, 214)';
+      roughnessCtx.fillRect(mapLeft - barThickness, y0, barThickness, y1 - y0);
+      roughnessCtx.fillRect(mapRight, y0, barThickness, y1 - y0);
+    }
+
+    roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+    for (const cx of [mapLeft - barThickness, mapRight]) {
+      for (const cy of [mapTop - barThickness, mapBottom]) {
+        roughnessCtx.fillRect(cx, cy, barThickness, barThickness);
+      }
+    }
+
+    roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+    roughnessCtx.lineWidth = Math.max(1, 2.2 * s);
+    roughnessCtx.strokeRect(mapLeft, mapTop, mapW, mapH);
+    roughnessCtx.lineWidth = Math.max(1, 2.6 * s);
+    roughnessCtx.strokeRect(
+      mapLeft - barThickness,
+      mapTop - barThickness,
+      mapW + barThickness * 2,
+      mapH + barThickness * 2,
+    );
+
+    bumpCtx.strokeStyle = 'rgb(140, 140, 140)';
+    bumpCtx.lineWidth = Math.max(1, 2.2 * s);
+    bumpCtx.strokeRect(mapLeft, mapTop, mapW, mapH);
+    bumpCtx.lineWidth = Math.max(1, 3 * s);
+    bumpCtx.strokeRect(
+      mapLeft - barThickness,
+      mapTop - barThickness,
+      mapW + barThickness * 2,
+      mapH + barThickness * 2,
+    );
+
+    // Double-neatline map recess ambient occlusion (#bcb3a3 .. #d8d0c2)
+    const neatRecess = Math.max(3, 15 * s);
+    const nTop = aoCtx.createLinearGradient(0, mapTop, 0, mapTop + neatRecess);
+    nTop.addColorStop(0, '#d8d0c2');
+    nTop.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = nTop;
+    aoCtx.fillRect(mapLeft, mapTop, mapW, neatRecess);
+
+    const nBot = aoCtx.createLinearGradient(0, mapBottom, 0, mapBottom - neatRecess);
+    nBot.addColorStop(0, '#d8d0c2');
+    nBot.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = nBot;
+    aoCtx.fillRect(mapLeft, mapBottom - neatRecess, mapW, neatRecess);
+
+    const nLeft = aoCtx.createLinearGradient(mapLeft, 0, mapLeft + neatRecess, 0);
+    nLeft.addColorStop(0, '#d8d0c2');
+    nLeft.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = nLeft;
+    aoCtx.fillRect(mapLeft, mapTop, neatRecess, mapH);
+
+    const nRight = aoCtx.createLinearGradient(mapRight, 0, mapRight - neatRecess, 0);
+    nRight.addColorStop(0, '#d8d0c2');
+    nRight.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    aoCtx.fillStyle = nRight;
+    aoCtx.fillRect(mapRight - neatRecess, mapTop, neatRecess, mapH);
+
+    aoCtx.strokeStyle = '#cfc7b8';
+    aoCtx.lineWidth = Math.max(1, 3.2 * s);
+    aoCtx.strokeRect(mapLeft, mapTop, mapW, mapH);
+    aoCtx.strokeStyle = '#bcb3a3';
+    aoCtx.lineWidth = Math.max(1, 3.6 * s);
+    aoCtx.strokeRect(
+      mapLeft - barThickness,
+      mapTop - barThickness,
+      mapW + barThickness * 2,
+      mapH + barThickness * 2,
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. Bottom Margin: 30 Port Certificate Ink Boxes (~118 satin)
+  // --------------------------------------------------------------------------
+  {
+    const cols = 15;
+    const rows = 2;
+    const xStart = worldToCanvasX(-13.88);
+    const xEnd = worldToCanvasX(13.88);
+    const yStart = worldToCanvasY(6.72);
+    const yEnd = worldToCanvasY(8.42);
+
+    const totalW = xEnd - xStart;
+    const totalH = yEnd - yStart;
+    const gapX = 10 * s;
+    const gapY = 12 * s;
+    const cellW = (totalW - gapX * (cols - 1)) / cols;
+    const cellH = (totalH - gapY * (rows - 1)) / rows;
+    const inset = 6.5 * s;
+    const markLen = 11 * s;
+
+    for (let idx = 0; idx < COMMERCIAL_PORTS.length; idx++) {
+      const row = Math.floor(idx / cols);
+      const col = idx % cols;
+      const x = xStart + col * (cellW + gapX);
+      const y = yStart + row * (cellH + gapY);
+
+      roughnessCtx.fillStyle = 'rgb(198, 198, 198)';
+      roughnessCtx.fillRect(x, y, cellW, cellH);
+
+      roughnessCtx.strokeStyle = 'rgb(118, 118, 118)';
+      roughnessCtx.lineWidth = Math.max(0.9, 1.9 * s);
+      roughnessCtx.strokeRect(x, y, cellW, cellH);
+
+      // Corner registration L-marks
+      roughnessCtx.lineWidth = Math.max(0.7, 1.3 * s);
+      roughnessCtx.beginPath();
+      roughnessCtx.moveTo(x + inset, y + inset + markLen);
+      roughnessCtx.lineTo(x + inset, y + inset);
+      roughnessCtx.lineTo(x + inset + markLen, y + inset);
+      roughnessCtx.moveTo(x + cellW - inset - markLen, y + inset);
+      roughnessCtx.lineTo(x + cellW - inset, y + inset);
+      roughnessCtx.lineTo(x + cellW - inset, y + inset + markLen);
+      roughnessCtx.moveTo(x + inset, y + cellH - inset - markLen);
+      roughnessCtx.lineTo(x + inset, y + cellH - inset);
+      roughnessCtx.lineTo(x + inset + markLen, y + cellH - inset);
+      roughnessCtx.moveTo(x + cellW - inset - markLen, y + cellH - inset);
+      roughnessCtx.lineTo(x + cellW - inset, y + cellH - inset);
+      roughnessCtx.lineTo(x + cellW - inset, y + cellH - inset - markLen);
+      roughnessCtx.stroke();
+
+      // Port title & boxed tariff stamp satin ink
+      const stampW = cellW * 0.56;
+      const stampH = cellH * 0.25;
+      const stampX = x + (cellW - stampW) * 0.5;
+      const stampY = y + cellH * 0.67;
+
+      roughnessCtx.fillStyle = 'rgb(118, 118, 118)';
+      roughnessCtx.fillRect(
+        x + cellW * 0.16,
+        y + cellH * 0.24,
+        cellW * 0.68,
+        Math.max(1.2, 11 * s),
+      );
+      roughnessCtx.strokeRect(stampX, stampY, stampW, stampH);
+      roughnessCtx.fillRect(
+        stampX + stampW * 0.16,
+        stampY + stampH * 0.28,
+        stampW * 0.68,
+        Math.max(1, stampH * 0.44),
+      );
+
+      bumpCtx.strokeStyle = 'rgb(135, 135, 135)';
+      bumpCtx.lineWidth = Math.max(0.8, 1.6 * s);
+      bumpCtx.strokeRect(x, y, cellW, cellH);
+
+      aoCtx.strokeStyle = 'rgba(216, 208, 194, 0.42)';
+      aoCtx.lineWidth = Math.max(0.8, 2 * s);
+      aoCtx.strokeRect(x, y, cellW, cellH);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. Accordion 4 × 2 Fold Creases & Intersection Pinches
+  //    - Bump: Crisp two-stage crease slopes for normal-map relief
+  //    - Roughness: Broken chalky cellulose fibers (~248 -> roughness ≈ 0.97)
+  //    - AO: Soft fold-valley & pinch cavity shading (#bcb3a3 .. #d8d0c2)
+  // --------------------------------------------------------------------------
+  {
+    const verticalFolds: ReadonlyArray<{ frac: number; ridge: boolean }> = [
+      { frac: 0.25, ridge: false },
+      { frac: 0.5, ridge: true },
+      { frac: 0.75, ridge: false },
+    ];
+    const horizontalFoldY = pbrHeight * 0.5;
+
+    const bumpOuterHalf = Math.max(4, 34 * s);
+    const bumpInnerHalf = Math.max(2, 11 * s);
+    const roughHalf = Math.max(3, 20 * s);
+    const aoValleyHalf = Math.max(4, 34 * s);
+    const aoRidgeHalf = Math.max(3, 24 * s);
+
+    for (const fold of verticalFolds) {
+      const fx = pbrWidth * fold.frac;
+
+      // Bump outer bend + sharp inner crease spine
+      const peak = fold.ridge ? 242 : 16;
+      const shoulder = fold.ridge ? 102 : 154;
+      const bOuter = bumpCtx.createLinearGradient(
+        fx - bumpOuterHalf,
+        0,
+        fx + bumpOuterHalf,
+        0,
+      );
+      bOuter.addColorStop(0, 'rgba(128, 128, 128, 0)');
+      bOuter.addColorStop(0.28, `rgba(${shoulder}, ${shoulder}, ${shoulder}, 0.55)`);
+      bOuter.addColorStop(0.5, `rgba(${peak}, ${peak}, ${peak}, 0.88)`);
+      bOuter.addColorStop(0.72, `rgba(${shoulder}, ${shoulder}, ${shoulder}, 0.55)`);
+      bOuter.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bumpCtx.fillStyle = bOuter;
+      bumpCtx.fillRect(fx - bumpOuterHalf, 0, bumpOuterHalf * 2, pbrHeight);
+
+      const bInner = bumpCtx.createLinearGradient(
+        fx - bumpInnerHalf,
+        0,
+        fx + bumpInnerHalf,
+        0,
+      );
+      bInner.addColorStop(0, 'rgba(128, 128, 128, 0)');
+      bInner.addColorStop(0.5, `rgba(${peak}, ${peak}, ${peak}, 0.72)`);
+      bInner.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bumpCtx.fillStyle = bInner;
+      bumpCtx.fillRect(fx - bumpInnerHalf, 0, bumpInnerHalf * 2, pbrHeight);
+
+      // Chalky broken-fiber roughness (~248)
+      const rGrad = roughnessCtx.createLinearGradient(
+        fx - roughHalf,
+        0,
+        fx + roughHalf,
+        0,
+      );
+      rGrad.addColorStop(0, 'rgba(248, 248, 248, 0)');
+      rGrad.addColorStop(0.32, 'rgba(244, 244, 244, 0.52)');
+      rGrad.addColorStop(0.5, 'rgba(248, 248, 248, 0.96)');
+      rGrad.addColorStop(0.68, 'rgba(244, 244, 244, 0.52)');
+      rGrad.addColorStop(1, 'rgba(248, 248, 248, 0)');
+      roughnessCtx.fillStyle = rGrad;
+      roughnessCtx.fillRect(fx - roughHalf, 0, roughHalf * 2, pbrHeight);
+
+      roughnessCtx.strokeStyle = 'rgb(250, 250, 250)';
+      roughnessCtx.lineWidth = Math.max(1, 2 * s);
+      roughnessCtx.beginPath();
+      roughnessCtx.moveTo(fx, 0);
+      roughnessCtx.lineTo(fx, pbrHeight);
+      roughnessCtx.stroke();
+
+      // Fold valley & ridge ambient occlusion (#bcb3a3 .. #d8d0c2)
+      const aoHalf = fold.ridge ? aoRidgeHalf : aoValleyHalf;
+      const aoGrad = aoCtx.createLinearGradient(fx - aoHalf, 0, fx + aoHalf, 0);
+      aoGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      if (fold.ridge) {
+        aoGrad.addColorStop(0.32, 'rgba(216, 208, 194, 0.58)');
+        aoGrad.addColorStop(0.5, 'rgba(204, 195, 180, 0.78)');
+        aoGrad.addColorStop(0.68, 'rgba(216, 208, 194, 0.58)');
+      } else {
+        aoGrad.addColorStop(0.28, 'rgba(216, 208, 194, 0.65)');
+        aoGrad.addColorStop(0.5, 'rgba(188, 179, 163, 0.96)');
+        aoGrad.addColorStop(0.72, 'rgba(216, 208, 194, 0.65)');
+      }
+      aoGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      aoCtx.fillStyle = aoGrad;
+      aoCtx.fillRect(fx - aoHalf, 0, aoHalf * 2, pbrHeight);
+    }
+
+    // Horizontal center fold crease (50% down the paper)
+    {
+      const bOuter = bumpCtx.createLinearGradient(
+        0,
+        horizontalFoldY - bumpOuterHalf,
+        0,
+        horizontalFoldY + bumpOuterHalf,
+      );
+      bOuter.addColorStop(0, 'rgba(128, 128, 128, 0)');
+      bOuter.addColorStop(0.28, 'rgba(104, 104, 104, 0.55)');
+      bOuter.addColorStop(0.5, 'rgba(238, 238, 238, 0.88)');
+      bOuter.addColorStop(0.72, 'rgba(104, 104, 104, 0.55)');
+      bOuter.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bumpCtx.fillStyle = bOuter;
+      bumpCtx.fillRect(0, horizontalFoldY - bumpOuterHalf, pbrWidth, bumpOuterHalf * 2);
+
+      const bInner = bumpCtx.createLinearGradient(
+        0,
+        horizontalFoldY - bumpInnerHalf,
+        0,
+        horizontalFoldY + bumpInnerHalf,
+      );
+      bInner.addColorStop(0, 'rgba(128, 128, 128, 0)');
+      bInner.addColorStop(0.5, 'rgba(242, 242, 242, 0.72)');
+      bInner.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bumpCtx.fillStyle = bInner;
+      bumpCtx.fillRect(0, horizontalFoldY - bumpInnerHalf, pbrWidth, bumpInnerHalf * 2);
+
+      const rGrad = roughnessCtx.createLinearGradient(
+        0,
+        horizontalFoldY - roughHalf,
+        0,
+        horizontalFoldY + roughHalf,
+      );
+      rGrad.addColorStop(0, 'rgba(248, 248, 248, 0)');
+      rGrad.addColorStop(0.32, 'rgba(244, 244, 244, 0.52)');
+      rGrad.addColorStop(0.5, 'rgba(248, 248, 248, 0.96)');
+      rGrad.addColorStop(0.68, 'rgba(244, 244, 244, 0.52)');
+      rGrad.addColorStop(1, 'rgba(248, 248, 248, 0)');
+      roughnessCtx.fillStyle = rGrad;
+      roughnessCtx.fillRect(0, horizontalFoldY - roughHalf, pbrWidth, roughHalf * 2);
+
+      roughnessCtx.strokeStyle = 'rgb(250, 250, 250)';
+      roughnessCtx.lineWidth = Math.max(1, 2 * s);
+      roughnessCtx.beginPath();
+      roughnessCtx.moveTo(0, horizontalFoldY);
+      roughnessCtx.lineTo(pbrWidth, horizontalFoldY);
+      roughnessCtx.stroke();
+
+      const aoGrad = aoCtx.createLinearGradient(
+        0,
+        horizontalFoldY - aoRidgeHalf,
+        0,
+        horizontalFoldY + aoRidgeHalf,
+      );
+      aoGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      aoGrad.addColorStop(0.32, 'rgba(216, 208, 194, 0.56)');
+      aoGrad.addColorStop(0.5, 'rgba(202, 193, 178, 0.80)');
+      aoGrad.addColorStop(0.68, 'rgba(216, 208, 194, 0.56)');
+      aoGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      aoCtx.fillStyle = aoGrad;
+      aoCtx.fillRect(0, horizontalFoldY - aoRidgeHalf, pbrWidth, aoRidgeHalf * 2);
+    }
+
+    // 3 Intersection Pinches (buckled paper relief + chalky wear + deep pinch AO)
+    for (const fold of verticalFolds) {
+      const ix = pbrWidth * fold.frac;
+      const iy = horizontalFoldY;
+      const pinchR = Math.max(4, 24 * s);
+
+      const bPinch = bumpCtx.createRadialGradient(ix, iy, 0, ix, iy, pinchR);
+      const pinchVal = fold.ridge ? 248 : 20;
+      bPinch.addColorStop(0, `rgba(${pinchVal}, ${pinchVal}, ${pinchVal}, 0.65)`);
+      bPinch.addColorStop(1, 'rgba(128, 128, 128, 0)');
+      bumpCtx.fillStyle = bPinch;
+      bumpCtx.beginPath();
+      bumpCtx.arc(ix, iy, pinchR, 0, Math.PI * 2);
+      bumpCtx.fill();
+
+      const rPinch = roughnessCtx.createRadialGradient(ix, iy, 0, ix, iy, pinchR);
+      rPinch.addColorStop(0, 'rgba(250, 250, 250, 0.98)');
+      rPinch.addColorStop(0.6, 'rgba(246, 246, 246, 0.55)');
+      rPinch.addColorStop(1, 'rgba(246, 246, 246, 0)');
+      roughnessCtx.fillStyle = rPinch;
+      roughnessCtx.beginPath();
+      roughnessCtx.arc(ix, iy, pinchR, 0, Math.PI * 2);
+      roughnessCtx.fill();
+
+      const aoPinchR = Math.max(5, 28 * s);
+      const aoPinch = aoCtx.createRadialGradient(ix, iy, 0, ix, iy, aoPinchR);
+      aoPinch.addColorStop(0, 'rgba(188, 179, 163, 0.95)');
+      aoPinch.addColorStop(0.55, 'rgba(216, 208, 194, 0.58)');
+      aoPinch.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      aoCtx.fillStyle = aoPinch;
+      aoCtx.beginPath();
+      aoCtx.arc(ix, iy, aoPinchR, 0, Math.PI * 2);
+      aoCtx.fill();
+    }
+  }
+}
+
+/**
+ * Bakes a genuine tangent-space RGB normal map (`R = 128 + nx * 127`, `G = 128 + ny * 127`,
+ * `B = nz * 255`) from `bumpCtx` via 3 × 3 Sobel height-gradient filtering so raking tabletop
+ * & window light catches both fine cellulose paper fibers and the 4 × 2 accordion fold creases.
+ * Cleanly falls back to neutral `#8080ff` when `getImageData` is unavailable in stubbed test contexts.
+ */
+function bakeTangentSpaceNormalCanvas(
+  bumpCtx: CanvasRenderingContext2D,
+  normalCtx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): void {
+  // Neutral flat tangent-space normal (nx = 0, ny = 0, nz = 1 -> #8080ff) fallback
+  normalCtx.fillStyle = '#8080ff';
+  normalCtx.fillRect(0, 0, width, height);
+
+  if (
+    typeof bumpCtx.getImageData !== 'function' ||
+    typeof normalCtx.createImageData !== 'function' ||
+    typeof normalCtx.putImageData !== 'function'
+  ) {
+    return;
+  }
+
+  let bumpImage: ImageData;
+  try {
+    bumpImage = bumpCtx.getImageData(0, 0, width, height);
+  } catch {
+    return;
+  }
+
+  const pixelCount = width * height;
+  if (!bumpImage?.data || bumpImage.data.length !== pixelCount * 4) {
+    return;
+  }
+
+  const outImage = normalCtx.createImageData(width, height);
+  if (!outImage?.data || outImage.data.length !== pixelCount * 4) {
+    return;
+  }
+
+  const src = bumpImage.data;
+  const heights = new Uint8Array(pixelCount);
+  for (let i = 0; i < pixelCount; i++) {
+    heights[i] = src[i * 4];
+  }
+
+  const dst = outImage.data;
+  // Scale Sobel 8-tap byte sum into physical paper slope units
+  const slopeScale = 0.0048;
+
+  for (let y = 0; y < height; y++) {
+    const y0 = (y > 0 ? y - 1 : 0) * width;
+    const y1 = y * width;
+    const y2 = (y < height - 1 ? y + 1 : height - 1) * width;
+
+    for (let x = 0; x < width; x++) {
+      const x0 = x > 0 ? x - 1 : 0;
+      const x2 = x < width - 1 ? x + 1 : width - 1;
+
+      const tl = heights[y0 + x0];
+      const tc = heights[y0 + x];
+      const tr = heights[y0 + x2];
+      const ml = heights[y1 + x0];
+      const mr = heights[y1 + x2];
+      const bl = heights[y2 + x0];
+      const bc = heights[y2 + x];
+      const br = heights[y2 + x2];
+
+      // +U points right (+x), so -dh/du ∝ left - right
+      const sX = tl + 2 * ml + bl - (tr + 2 * mr + br);
+      // With CanvasTexture flipY = true, +V points up (-y), so -dh/dv = +dh/dy ∝ bottom - top
+      const sY = bl + 2 * bc + br - (tl + 2 * tc + tr);
+
+      const gx = sX * slopeScale;
+      const gy = sY * slopeScale;
+      const invLen = 1.0 / Math.sqrt(gx * gx + gy * gy + 1.0);
+
+      const nx = gx * invLen;
+      const ny = gy * invLen;
+      const nz = invLen;
+
+      const outIdx = (y1 + x) * 4;
+      dst[outIdx] = Math.round(128 + nx * 127);
+      dst[outIdx + 1] = Math.round(128 + ny * 127);
+      dst[outIdx + 2] = Math.round(nz * 255);
+      dst[outIdx + 3] = 255;
+    }
+  }
+
+  normalCtx.putImageData(outImage, 0, 0);
+}
+
+/**
  * Builds the 3D unfolded printed paper board mesh geometry (`28.4 × 17.2` world units,
  * lying flat in the XZ plane) with subtle physical vertex Y-displacement (`±0.022` world units)
- * along the 4 × 2 poster fold lines (`x = -7.1, 0, +7.1`, `z = 0`) and gentle corner rest curl.
+ * along the 4 × 2 poster fold lines (`x = -7.1, 0, +7.1`, `z = 0`), gentle corner rest curl,
+ * and `uv1`/`uv2` attributes matching `uv` for `MeshPhysicalMaterial.aoMap`.
  */
 export function createPaperBoardGeometry(
   widthSegments = 96,
@@ -1822,6 +2715,11 @@ export function createPaperBoardGeometry(
     depthSegments,
   );
   geom.rotateX(-Math.PI / 2);
+
+  if (geom.attributes.uv) {
+    geom.setAttribute('uv1', geom.attributes.uv);
+    geom.setAttribute('uv2', geom.attributes.uv);
+  }
 
   const pos = geom.attributes.position;
   const halfW = PAPER_WORLD_WIDTH * 0.5; // 14.2

@@ -113,6 +113,107 @@ function enableShadows(mesh: THREE.Mesh): THREE.Mesh {
   return mesh;
 }
 
+interface IvoryPbrMaps {
+  map: THREE.DataTexture;
+  roughnessMap: THREE.DataTexture;
+}
+
+let cachedIvoryMaps: IvoryPbrMaps | null = null;
+
+function hash2dPeriodic(x: number, y: number, period: number): number {
+  const px = ((x % period) + period) % period;
+  const py = ((y % period) + period) % period;
+  let h = Math.imul(px * 374761393 + py * 668265263, 1274126177);
+  h = (h ^ (h >>> 13)) >>> 0;
+  return (h & 0xffff) / 0xffff;
+}
+
+/**
+ * Generates seamless tileable procedural PBR maps for turned ivory / vintage bakelite:
+ * - `map`: `#f6efe0` ivory base swirled with faint `#eee3cb` warm bone grain (sRGB)
+ * - `roughnessMap`: micro-polish variation in grayscale `48..76` (LinearSRGBColorSpace)
+ * Built via `THREE.DataTexture` so it works identically in WebGL and headless jsdom.
+ */
+function getIvoryPbrMaps(): IvoryPbrMaps {
+  if (cachedIvoryMaps) {
+    return cachedIvoryMaps;
+  }
+
+  const size = 64;
+  const pixelCount = size * size;
+  const albedoData = new Uint8Array(pixelCount * 4);
+  const roughnessData = new Uint8Array(pixelCount * 4);
+  const tau = Math.PI * 2;
+
+  // #f6efe0 -> (246, 239, 224), #eee3cb -> (238, 227, 203)
+  const baseR = 246;
+  const baseG = 239;
+  const baseB = 224;
+  const grainR = 238;
+  const grainG = 227;
+  const grainB = 203;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = (y * size + x) * 4;
+
+      const warp =
+        0.46 * Math.sin(tau * (u + v)) +
+        0.28 * Math.cos(tau * (2 * u - v));
+      const swirlA = 0.5 + 0.5 * Math.sin(tau * (2 * u + v) + warp);
+      const swirlB = 0.5 + 0.5 * Math.cos(tau * (u - 3 * v) - warp * 0.85);
+      const fineGrain = 0.5 + 0.5 * Math.sin(tau * (6 * u + 4 * v) + swirlA * 1.3);
+      const microSpeck = hash2dPeriodic(x, y, size);
+
+      const grainBlend = Math.min(
+        1,
+        Math.max(0, 0.48 * swirlA + 0.32 * swirlB + 0.14 * fineGrain + 0.06 * microSpeck),
+      );
+
+      albedoData[idx] = Math.round(baseR + (grainR - baseR) * grainBlend);
+      albedoData[idx + 1] = Math.round(baseG + (grainG - baseG) * grainBlend);
+      albedoData[idx + 2] = Math.round(baseB + (grainB - baseB) * grainBlend);
+      albedoData[idx + 3] = 255;
+
+      // Micro-polish grayscale in 48..76
+      const polishSignal = Math.min(
+        1,
+        Math.max(0, 0.45 * fineGrain + 0.35 * swirlB + 0.2 * microSpeck),
+      );
+      const roughByte = Math.min(76, Math.max(48, Math.round(48 + polishSignal * 28)));
+      roughnessData[idx] = roughByte;
+      roughnessData[idx + 1] = roughByte;
+      roughnessData[idx + 2] = roughByte;
+      roughnessData[idx + 3] = 255;
+    }
+  }
+
+  const map = new THREE.DataTexture(albedoData, size, size, THREE.RGBAFormat);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2.5, 2.5);
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(roughnessData, size, size, THREE.RGBAFormat);
+  roughnessMap.colorSpace = THREE.LinearSRGBColorSpace;
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(3, 3);
+  roughnessMap.magFilter = THREE.LinearFilter;
+  roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+  roughnessMap.generateMipmaps = true;
+  roughnessMap.needsUpdate = true;
+
+  cachedIvoryMaps = { map, roughnessMap };
+  return cachedIvoryMaps;
+}
+
 /**
  * Constructs a physical 3D beveled bone/ivory tabletop die of exact outer size DIE_SIZE (0.84)
  * with recessed 3D hemispherical pips matching DIE_FACE_NORMALS.
@@ -122,22 +223,39 @@ export function createPhysicalDieMesh(): THREE.Group {
   group.name = 'physical-tabletop-die';
   group.userData = { interactable: 'die' };
 
-  const ivoryMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf5eedc,
-    roughness: 0.26,
-    metalness: 0.04,
+  const ivoryMaps = getIvoryPbrMaps();
+
+  const ivoryMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: ivoryMaps.map,
+    roughnessMap: ivoryMaps.roughnessMap,
+    roughness: 0.22,
+    metalness: 0.0,
+    clearcoat: 0.84,
+    clearcoatRoughness: 0.13,
+    ior: 1.54,
+    reflectivity: 0.68,
+    envMapIntensity: 1.18,
+    sheen: 0.12,
+    sheenColor: new THREE.Color(0xfff5e4),
   });
 
-  const ebonyPipMaterial = new THREE.MeshStandardMaterial({
+  const ebonyPipMaterial = new THREE.MeshPhysicalMaterial({
     color: 0x1c1a17,
     roughness: 0.34,
-    metalness: 0.05,
+    metalness: 0.02,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 1.05,
   });
 
-  const crimsonPipMaterial = new THREE.MeshStandardMaterial({
+  const crimsonPipMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xb82921,
-    roughness: 0.3,
-    metalness: 0.06,
+    roughness: 0.34,
+    metalness: 0.02,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 1.05,
   });
 
   // 1. Inner core block (leaves room between INNER_HALF and HALF_SIZE for recessed pip cups)
